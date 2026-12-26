@@ -1,6 +1,8 @@
 # Node
 node_modules/
 dist/
+.vite/
+*.log
 
 # Tauri / Rust build
 src-tauri/target/
