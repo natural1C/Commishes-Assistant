@@ -1,6 +1,6 @@
 mod db;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use std::sync::Mutex;
 use tauri::{Manager, State};
@@ -29,6 +29,51 @@ fn get_database_status(state: State<'_, AppState>) -> Result<serde_json::Value, 
         .query_row("PRAGMA quick_check", [], |row| row.get(0))
         .map_err(|error| format!("Проверка базы данных завершилась ошибкой: {error}"))?;
     Ok(serde_json::json!({ "ready": integrity == "ok" }))
+}
+
+#[tauri::command]
+fn get_artwork_folder(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let connection = state
+        .connection
+        .lock()
+        .map_err(|_| "Не удалось получить доступ к базе данных".to_string())?;
+
+    connection
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = 'artwork_folder'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| format!("Не удалось получить путь к папке с артами: {error}"))
+}
+
+#[tauri::command]
+fn save_artwork_folder(
+    folder_path: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if folder_path.trim().is_empty() {
+        return Err("Путь к папке не может быть пустым".to_string());
+    }
+
+    let connection = state
+        .connection
+        .lock()
+        .map_err(|_| "Не удалось получить доступ к базе данных".to_string())?;
+
+    connection
+        .execute(
+            "INSERT INTO app_settings (key, value, updated_at)
+             VALUES ('artwork_folder', ?1, unixepoch())
+             ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at = unixepoch()",
+            [&folder_path],
+        )
+        .map_err(|error| format!("Не удалось сохранить путь к папке: {error}"))?;
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -82,6 +127,7 @@ fn count(connection: &Connection, sql: &str) -> Result<i64, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let database_path = app
                 .path()
@@ -97,7 +143,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_database_status,
-            get_dashboard_summary
+            get_dashboard_summary,
+            get_artwork_folder,
+            save_artwork_folder
         ])
         .run(tauri::generate_context!())
         .expect("ошибка запуска Commishes Assistant");

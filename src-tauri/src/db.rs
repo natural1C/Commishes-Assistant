@@ -1,22 +1,35 @@
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 use std::{fs, path::Path};
 
-const INITIAL_MIGRATION: &str = include_str!("migrations/001_initial.sql");
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("migrations/001_initial.sql")),
+    (2, include_str!("migrations/002_artwork_missing_status.sql")),
+];
 
 pub fn initialize_database(path: &Path) -> Result<Connection, String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
-            .map_err(|error| format!("Не удалось создать папку базы данных: {error}"))?;
+            .map_err(|error| {
+                format!("Не удалось создать папку базы данных: {error}")
+            })?;
     }
 
     let connection = Connection::open(path)
-        .map_err(|error| format!("Не удалось открыть локальную базу данных: {error}"))?;
+        .map_err(|error| {
+            format!("Не удалось открыть локальную базу данных: {error}")
+        })?;
+
     connection
         .pragma_update(None, "foreign_keys", "ON")
-        .map_err(|error| format!("Не удалось включить внешние ключи SQLite: {error}"))?;
+        .map_err(|error| {
+            format!("Не удалось включить внешние ключи SQLite: {error}")
+        })?;
+
     connection
         .busy_timeout(std::time::Duration::from_secs(5))
-        .map_err(|error| format!("Не удалось настроить SQLite: {error}"))?;
+        .map_err(|error| {
+            format!("Не удалось настроить SQLite: {error}")
+        })?;
 
     connection
         .execute_batch(
@@ -25,29 +38,53 @@ pub fn initialize_database(path: &Path) -> Result<Connection, String> {
                 applied_at INTEGER NOT NULL DEFAULT (unixepoch())
             );",
         )
-        .map_err(|error| format!("Не удалось подготовить таблицу миграций: {error}"))?;
+        .map_err(|error| {
+            format!("Не удалось подготовить таблицу миграций: {error}")
+        })?;
 
-    let migration_applied: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = 1)",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|error| format!("Не удалось проверить миграции: {error}"))?;
+    for &(version, migration_sql) in MIGRATIONS {
+        let migration_applied: bool = connection
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM schema_migrations WHERE version = ?1
+                )",
+                params![version],
+                |row| row.get(0),
+            )
+            .map_err(|error| {
+                format!("Не удалось проверить миграцию {version}: {error}")
+            })?;
 
-    if !migration_applied {
+        if migration_applied {
+            continue;
+        }
+
         let transaction = connection
             .unchecked_transaction()
-            .map_err(|error| format!("Не удалось начать миграцию: {error}"))?;
+            .map_err(|error| {
+                format!("Не удалось начать миграцию {version}: {error}")
+            })?;
+
         transaction
-            .execute_batch(INITIAL_MIGRATION)
-            .map_err(|error| format!("Ошибка начальной миграции базы данных: {error}"))?;
+            .execute_batch(migration_sql)
+            .map_err(|error| {
+                format!("Ошибка миграции {version}: {error}")
+            })?;
+
         transaction
-            .execute("INSERT INTO schema_migrations(version) VALUES (1)", [])
-            .map_err(|error| format!("Не удалось сохранить версию миграции: {error}"))?;
+            .execute(
+                "INSERT INTO schema_migrations(version) VALUES (?1)",
+                params![version],
+            )
+            .map_err(|error| {
+                format!("Не удалось сохранить миграцию {version}: {error}")
+            })?;
+
         transaction
             .commit()
-            .map_err(|error| format!("Не удалось завершить миграцию: {error}"))?;
+            .map_err(|error| {
+                format!("Не удалось завершить миграцию {version}: {error}")
+            })?;
     }
 
     Ok(connection)

@@ -1,12 +1,18 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   Activity, Archive, ArrowDownRight, ArrowUpRight, Bell,
-  CalendarDays, ChevronDown, Clock3, FolderHeart,
+  CalendarDays, ChevronDown, Clock3, FolderHeart, FolderOpen,
   Gauge, Heart, Image, Layers3, LayoutDashboard, ListChecks,
   Plus, RefreshCw, Settings2, ShieldCheck, Sparkles,
   Wallet, WandSparkles,
 } from "lucide-react";
-import { getDashboardSummary, type DashboardSummary } from "./lib/tauri";
+import {
+  getArtworkFolder,
+  getDashboardSummary,
+  saveArtworkFolder,
+  selectArtworkFolder,
+  type DashboardSummary
+} from "./lib/tauri";
 
 type Page = "overview" | "library" | "queue" | "auctions" | "activity" | "settings";
 
@@ -33,6 +39,9 @@ function App() {
   const [summary, setSummary] = useState<DashboardSummary>(initialSummary);
   const [dbReady, setDbReady] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [artworkFolder, setArtworkFolder] = useState<string | null>(null);
+  const [openingFolder, setOpeningFolder] = useState(false);
+  const [folderDialogError, setFolderDialogError] = useState<string | null>(null);
 
   async function refreshDashboard() {
     setRefreshing(true);
@@ -47,10 +56,41 @@ function App() {
       setRefreshing(false);
     }
   }
+async function chooseArtworkFolder() {
+  setOpeningFolder(true);
+  setFolderDialogError(null);
 
-  useEffect(() => {
-    void refreshDashboard();
-  }, []);
+  try {
+    const selectedFolder = await selectArtworkFolder();
+
+    if (selectedFolder !== null) {
+      await saveArtworkFolder(selectedFolder);
+      setArtworkFolder(selectedFolder);
+    }
+  } catch (error) {
+    setFolderDialogError(
+      error instanceof Error ? error.message : String(error)
+    );
+  } finally {
+    setOpeningFolder(false);
+  }
+}
+
+async function loadArtworkFolder() {
+  try {
+    const savedFolder = await getArtworkFolder();
+    setArtworkFolder(savedFolder);
+  } catch (error) {
+    setFolderDialogError(
+      error instanceof Error ? error.message : String(error)
+    );
+  }
+}
+
+useEffect(() => {
+  void refreshDashboard();
+  void loadArtworkFolder();
+}, []);
 
   const remaining = summary.optimal_activity_reference - summary.published_last_30_days;
   const aboveReference = remaining < 0;
@@ -191,12 +231,64 @@ function App() {
               </div>
             </div>
             <div className="panel placeholder-panel">
-              <div className="placeholder-art"><Layers3 size={30} strokeWidth={1.5} /></div>
-              <h2>{placeholderTitle(page)}</h2>
-              <p>{placeholderDescription(page)}</p>
-              <span className="coming-soon">Раздел подготовлен · функциональность в разработке</span>
-            </div>
-          </section>
+  {page === "library" ? (
+    <>
+      <div className="placeholder-art">
+        <FolderHeart size={30} strokeWidth={1.5} />
+      </div>
+
+      <h2>Подключите папку с артами</h2>
+
+      <p>
+        Выберите папку, в которой хранятся ваши работы.
+        На следующем этапе приложение научится находить изображения
+        и создавать карточки библиотеки.
+      </p>
+
+      <button
+        className="soft-button folder-pick-button"
+        onClick={() => void chooseArtworkFolder()}
+        disabled={openingFolder}
+      >
+        <FolderOpen size={16} />
+        {openingFolder
+          ? "Открываем диалог..."
+          : artworkFolder
+            ? "Выбрать другую папку"
+            : "Выбрать папку с артами"}
+      </button>
+
+      {artworkFolder && (
+        <div className="selected-folder">
+          <strong>Папка выбрана</strong>
+          <span>{artworkFolder}</span>
+          <small>
+            Путь сохранён в настройках приложения.
+          </small>
+        </div>
+      )}
+
+      {folderDialogError && (
+        <p className="folder-error" role="alert">
+          Не удалось открыть папку: {folderDialogError}
+        </p>
+      )}
+    </>
+  ) : (
+    <>
+      <div className="placeholder-art">
+        <Layers3 size={30} strokeWidth={1.5} />
+      </div>
+
+      <h2>{placeholderTitle(page)}</h2>
+      <p>{placeholderDescription(page)}</p>
+
+      <span className="coming-soon">
+        Раздел подготовлен · функциональность в разработке
+      </span>
+    </>
+  )}
+</div></section>
         )}
       </main>
     </div>
